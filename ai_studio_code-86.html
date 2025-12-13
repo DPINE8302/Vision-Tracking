@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+  />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#000000" />
+  <title>Vision Launcher</title>
+
+  <style>
+    :root{
+      --bg:#000;
+      --glass: rgba(18,18,18,0.82);
+      --glass2: rgba(255,255,255,0.06);
+      --border: rgba(255,255,255,0.14);
+      --border2: rgba(255,255,255,0.22);
+      --text:#fff;
+      --sub: rgba(235,235,245,0.60);
+      --sub2: rgba(235,235,245,0.38);
+      --blue:#0A84FF;
+      --green:#30D158;
+
+      --font:-apple-system, BlinkMacSystemFont, "SF Pro Text","SF Pro Display", Helvetica, Arial, sans-serif;
+
+      --safe-top: env(safe-area-inset-top);
+      --safe-bottom: env(safe-area-inset-bottom);
+      --safe-left: env(safe-area-inset-left);
+      --safe-right: env(safe-area-inset-right);
+
+      --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+
+    *{ box-sizing:border-box; -webkit-tap-highlight-color: transparent; }
+    html,body{ height:100%; }
+    body{
+      margin:0;
+      font-family:var(--font);
+      background:var(--bg);
+      color:var(--text);
+      overflow:hidden;
+    }
+
+    /* Background: subtle visionOS-ish depth, not loud */
+    .bg{
+      position:fixed; inset:0;
+      background:
+        radial-gradient(1200px 720px at 50% 0%, rgba(255,255,255,0.10) 0%, rgba(255,255,255,0.03) 42%, transparent 68%),
+        radial-gradient(900px 520px at 18% 28%, rgba(10,132,255,0.16) 0%, transparent 56%),
+        radial-gradient(900px 520px at 82% 36%, rgba(48,209,88,0.10) 0%, transparent 56%),
+        linear-gradient(#000, #000);
+      filter:saturate(1.05);
+    }
+
+    .noise{
+      position:fixed; inset:0; pointer-events:none;
+      opacity:0.055;
+      background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' opacity='.55'/%3E%3C/svg%3E");
+      mix-blend-mode: overlay;
+    }
+
+    .wrap{
+      position:relative;
+      min-height:100%;
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      padding:
+        calc(var(--safe-top) + 22px)
+        calc(var(--safe-right) + 20px)
+        calc(var(--safe-bottom) + 18px)
+        calc(var(--safe-left) + 20px);
+    }
+
+    .shell{
+      width:100%;
+      max-width:760px;
+      display:flex;
+      flex-direction:column;
+      align-items:center;
+      gap:18px;
+    }
+
+    /* Top capsule — matches your style language */
+    .status{
+      display:inline-flex;
+      align-items:center;
+      gap:10px;
+      padding:10px 16px;
+      border-radius:999px;
+      background: rgba(15,15,15,0.72);
+      border:1px solid var(--border);
+      backdrop-filter: blur(28px);
+      -webkit-backdrop-filter: blur(28px);
+      box-shadow: 0 10px 32px rgba(0,0,0,0.45);
+      user-select:none;
+    }
+    .dot{
+      width:7px; height:7px; border-radius:50%;
+      background: rgba(255,255,255,0.35);
+      box-shadow:none;
+    }
+    .dot.ok{
+      background: var(--green);
+      box-shadow: 0 0 10px rgba(48,209,88,0.9);
+    }
+    .status span{
+      font-size:13px;
+      font-weight:600;
+      letter-spacing:-0.2px;
+      color: rgba(235,235,245,0.88);
+    }
+
+    .header{
+      width:100%;
+      text-align:center;
+      padding: 6px 6px 0;
+    }
+    h1{
+      margin:10px 0 0;
+      font-size: clamp(30px, 5.2vw, 44px);
+      line-height:1.08;
+      font-weight:700;
+      letter-spacing:-0.75px;
+    }
+    .subtitle{
+      margin:10px auto 0;
+      max-width: 48ch;
+      font-size:14px;
+      line-height:1.5;
+      letter-spacing:-0.1px;
+      color: var(--sub);
+    }
+
+    .panel{
+      width:100%;
+      background: rgba(14,14,14,0.62);
+      border: 1px solid rgba(255,255,255,0.10);
+      border-radius: 28px;
+      padding: 18px;
+      backdrop-filter: blur(34px);
+      -webkit-backdrop-filter: blur(34px);
+      box-shadow: 0 18px 42px rgba(0,0,0,0.48);
+    }
+
+    .grid{
+      display:grid;
+      grid-template-columns: 1fr;
+      gap: 14px;
+    }
+    @media (min-width: 680px){
+      .panel{ padding: 20px; border-radius: 30px; }
+      .grid{ grid-template-columns: 1fr 1fr; gap: 16px; }
+    }
+
+    button.card{
+      -webkit-appearance:none;
+      appearance:none;
+      border:none;
+      text-align:left;
+      width:100%;
+      border-radius: 22px;
+      padding: 18px 18px 16px;
+      background: var(--glass);
+      border:1px solid var(--border);
+      color: var(--text);
+      cursor:pointer;
+      user-select:none;
+      outline:none;
+      position:relative;
+      overflow:hidden;
+      transition:
+        transform 360ms var(--ease),
+        border-color 360ms var(--ease),
+        background 360ms var(--ease),
+        box-shadow 360ms var(--ease);
+      box-shadow: 0 10px 30px rgba(0,0,0,0.36);
+    }
+
+    button.card::before{
+      content:"";
+      position:absolute; inset:-2px;
+      background:
+        radial-gradient(620px 260px at 18% 0%, rgba(255,255,255,0.16), transparent 56%),
+        radial-gradient(520px 260px at 88% 22%, rgba(10,132,255,0.16), transparent 62%);
+      opacity:0;
+      transition: opacity 360ms var(--ease);
+      pointer-events:none;
+    }
+
+    button.card:hover{
+      transform: translateY(-5px);
+      border-color: var(--border2);
+      box-shadow: 0 26px 70px rgba(0,0,0,0.55);
+    }
+    button.card:hover::before{ opacity:1; }
+
+    button.card:active{
+      transform: translateY(-2px) scale(0.992);
+      background: rgba(22,22,22,0.86);
+    }
+
+    button.card:focus-visible{
+      border-color: rgba(10,132,255,0.65);
+      box-shadow: 0 0 0 4px rgba(10,132,255,0.22), 0 26px 70px rgba(0,0,0,0.55);
+    }
+
+    .cardTop{
+      display:flex;
+      align-items:center;
+      justify-content:space-between;
+      gap: 12px;
+      margin-bottom: 10px;
+    }
+
+    .title{
+      margin:0;
+      font-size:16px;
+      font-weight:650;
+      letter-spacing:-0.2px;
+      line-height:1.2;
+    }
+
+    .badge{
+      font-size:11px;
+      font-weight:700;
+      letter-spacing:0.25px;
+      color: rgba(235,235,245,0.78);
+      background: rgba(255,255,255,0.07);
+      border: 1px solid rgba(255,255,255,0.10);
+      padding: 6px 10px;
+      border-radius: 999px;
+      white-space:nowrap;
+    }
+    .badge.blue{
+      border-color: rgba(10,132,255,0.35);
+      background: rgba(10,132,255,0.12);
+    }
+
+    .desc{
+      margin:0;
+      color: var(--sub);
+      font-size:13px;
+      line-height:1.55;
+      letter-spacing:-0.1px;
+    }
+
+    .meta{
+      margin-top: 14px;
+      display:flex;
+      align-items:center;
+      justify-content:space-between;
+      color: var(--sub2);
+      font-size:11px;
+      letter-spacing:0.2px;
+    }
+
+    .arrow{
+      width: 30px;
+      height: 30px;
+      border-radius: 11px;
+      display:grid;
+      place-items:center;
+      background: rgba(255,255,255,0.06);
+      border: 1px solid rgba(255,255,255,0.10);
+    }
+    .arrow svg{
+      width:16px; height:16px;
+      stroke: rgba(235,235,245,0.88);
+      stroke-width:2.2;
+      fill:none;
+      stroke-linecap:round;
+      stroke-linejoin:round;
+    }
+
+    .footer{
+      width:100%;
+      text-align:center;
+      color: rgba(255,255,255,0.26);
+      font-size: 11px;
+      line-height: 1.45;
+      letter-spacing: 0.1px;
+      padding: 10px 6px 0;
+      user-select:none;
+    }
+
+    /* Fade */
+    .fade{ opacity:1; transition: opacity 240ms ease; }
+    .fade.out{ opacity:0; }
+
+    @media (prefers-reduced-motion: reduce){
+      button.card, button.card::before, .fade{ transition:none !important; }
+      button.card:hover{ transform:none !important; }
+    }
+  </style>
+</head>
+
+<body class="fade">
+  <div class="bg"></div>
+  <div class="noise"></div>
+
+  <main class="wrap">
+    <section class="shell" aria-label="Vision Launcher">
+
+      <div class="status" aria-label="System status">
+        <div class="dot ok" aria-hidden="true"></div>
+        <span>Ready</span>
+      </div>
+
+      <header class="header">
+        <h1>Vision</h1>
+        <p class="subtitle">Pick your tracking system. Vision I is hands. Vision II is full-body.</p>
+      </header>
+
+      <div class="panel" role="group" aria-label="Modes">
+        <div class="grid">
+
+          <button class="card" type="button" onclick="go('vision1.html')" aria-label="Open Vision I (Hands)">
+            <div class="cardTop">
+              <p class="title">Vision I</p>
+              <span class="badge blue">HANDS</span>
+            </div>
+            <p class="desc">Hand skeleton + live metrics. Built for speed, precision, and clean replay.</p>
+            <div class="meta">
+              <span>vision1.html</span>
+              <span class="arrow" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></svg>
+              </span>
+            </div>
+          </button>
+
+          <button class="card" type="button" onclick="go('vision2.html')" aria-label="Open Vision II (Full Body)">
+            <div class="cardTop">
+              <p class="title">Vision II</p>
+              <span class="badge">FULL BODY</span>
+            </div>
+            <p class="desc">Holistic scan: face + hands + posture. Spatial telemetry, visionOS-style HUD.</p>
+            <div class="meta">
+              <span>vision2.html</span>
+              <span class="arrow" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></svg>
+              </span>
+            </div>
+          </button>
+
+        </div>
+      </div>
+
+      <footer class="footer" aria-label="Credits">
+        <div>© 2025 Wiqnnc_. All Rights Reserved.</div>
+        <div>Made with love by Win.</div>
+      </footer>
+
+    </section>
+  </main>
+
+  <script>
+    function go(target){
+      document.body.classList.add('out');
+      setTimeout(() => { window.location.href = target; }, 210);
+    }
+
+    // Shortcuts: 1 = hands, 2 = full body
+    addEventListener('keydown', (e) => {
+      if (e.key === '1') go('vision1.html');
+      if (e.key === '2') go('vision2.html');
+    });
+  </script>
+</body>
+</html>
