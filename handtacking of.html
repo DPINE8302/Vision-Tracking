@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>VisionTrack Studio - Final</title>
+    
+    <!-- Core Engine -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <style>
+        /* --- DESIGN SYSTEM: APPLE VISION OS INSPIRED --- */
+        :root {
+            --bg: #000000;
+            --glass: rgba(28, 28, 28, 0.75);
+            --glass-border: rgba(255, 255, 255, 0.12);
+            --accent: #0A84FF;
+            --record: #FF453A;
+            --success: #32D74B;
+            --text-main: #FFFFFF;
+            --text-sub: #8E8E93;
+            --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+            --ease: cubic-bezier(0.25, 1, 0.5, 1);
+        }
+
+        body {
+            margin: 0; background: var(--bg); color: var(--text-main);
+            font-family: var(--font); overflow: hidden;
+            height: 100vh; width: 100vw;
+            display: flex; justify-content: center; align-items: center;
+        }
+
+        /* --- VIEWPORT LAYERS --- */
+        #viewport {
+            position: absolute; top:0; left:0; width:100%; height:100%;
+            z-index: 1;
+        }
+
+        video { display: none; }
+        
+        canvas { 
+            width: 100%; height: 100%; 
+            object-fit: cover; 
+            transform: scaleX(-1); /* Mirror for natural feel */
+            display: block;
+        }
+
+        /* --- UI OVERLAY --- */
+        #ui-layer {
+            position: absolute; top:0; left:0; width:100%; height:100%;
+            z-index: 10; pointer-events: none;
+        }
+
+        /* --- DYNAMIC STATUS BAR --- */
+        .status-pill {
+            position: absolute; top: 24px; left: 50%; transform: translateX(-50%);
+            background: rgba(10, 10, 10, 0.8);
+            backdrop-filter: blur(25px);
+            -webkit-backdrop-filter: blur(25px);
+            padding: 8px 20px;
+            border-radius: 30px;
+            border: 1px solid var(--glass-border);
+            display: flex; align-items: center; gap: 12px;
+            box-shadow: 0 8px 32px rgba(0,0,0,0.4);
+            transition: all 0.3s var(--ease);
+            pointer-events: auto;
+        }
+
+        .status-indicator {
+            width: 8px; height: 8px; border-radius: 50%;
+            background: var(--success);
+            box-shadow: 0 0 12px var(--success);
+        }
+        
+        .status-indicator.rec { background: var(--record); box-shadow: 0 0 12px var(--record); animation: pulse 1s infinite; }
+        .status-indicator.replay { background: var(--accent); box-shadow: 0 0 12px var(--accent); }
+
+        .status-text { font-size: 13px; font-weight: 500; letter-spacing: 0.3px; }
+
+        /* --- DATA INSPECTOR (Right Side) --- */
+        .inspector {
+            position: absolute; top: 100px; right: 24px; bottom: 120px;
+            width: 320px;
+            background: var(--glass);
+            backdrop-filter: blur(40px);
+            -webkit-backdrop-filter: blur(40px);
+            border-radius: 20px;
+            border: 1px solid var(--glass-border);
+            display: flex; flex-direction: column;
+            transform: translateX(120%);
+            transition: transform 0.4s var(--ease);
+            pointer-events: auto;
+        }
+        .inspector.active { transform: translateX(0); }
+
+        .inspector-head {
+            padding: 16px; font-size: 12px; font-weight: 700; 
+            text-transform: uppercase; letter-spacing: 1px; color: var(--text-sub);
+            border-bottom: 1px solid var(--glass-border);
+        }
+        .inspector-body { padding: 16px; overflow-y: auto; flex: 1; font-family: "SF Mono", monospace; font-size: 11px; }
+
+        /* --- BOTTOM DOCK --- */
+        .dock-container {
+            position: absolute; bottom: 40px; left: 50%; transform: translateX(-50%);
+            display: flex; gap: 16px;
+            background: rgba(20, 20, 20, 0.6);
+            backdrop-filter: blur(30px);
+            padding: 10px 20px; border-radius: 40px;
+            border: 1px solid var(--glass-border);
+            pointer-events: auto;
+            transition: all 0.3s ease;
+        }
+
+        .dock-btn {
+            background: rgba(255,255,255,0.08); border: none; color: white;
+            width: 48px; height: 48px; border-radius: 50%;
+            cursor: pointer; display: flex; align-items: center; justify-content: center;
+            transition: all 0.2s var(--ease);
+            position: relative;
+        }
+        .dock-btn:hover { background: rgba(255,255,255,0.2); transform: scale(1.1); }
+        .dock-btn:active { transform: scale(0.95); }
+        .dock-btn.active { background: #fff; color: #000; }
+        .dock-btn.recording-active { background: var(--record); color: white; }
+
+        /* Playback Controls (Hidden by default) */
+        .playback-controls {
+            display: none; align-items: center; gap: 15px;
+        }
+        .playback-controls.visible { display: flex; }
+
+        /* --- CREDITS --- */
+        .footer-credits {
+            position: absolute; bottom: 10px; width: 100%;
+            text-align: center; color: rgba(255,255,255,0.25);
+            font-size: 10px; font-weight: 400;
+            pointer-events: none;
+        }
+
+        /* --- UTILS --- */
+        .hidden { display: none; }
+        input[type="file"] { display: none; }
+        
+        @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.5; } 100% { opacity: 1; } }
+        
+        /* Scrollbar */
+        ::-webkit-scrollbar { width: 4px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.2); border-radius: 2px; }
+
+        /* Grid Background for Replay */
+        .grid-bg {
+            background-size: 40px 40px;
+            background-image:
+                linear-gradient(to right, rgba(255, 255, 255, 0.05) 1px, transparent 1px),
+                linear-gradient(to bottom, rgba(255, 255, 255, 0.05) 1px, transparent 1px);
+        }
+    </style>
+</head>
+<body>
+
+    <!-- 3D VIEWPORT -->
+    <div id="viewport">
+        <video class="input_video"></video>
+        <canvas class="output_canvas"></canvas>
+    </div>
+
+    <!-- UI LAYER -->
+    <div id="ui-layer">
+        
+        <!-- STATUS BAR -->
+        <div class="status-pill">
+            <div id="statusDot" class="status-indicator"></div>
+            <div id="statusText" class="status-text">Vision System Ready</div>
+            <div id="fps" style="color:var(--text-sub); font-size:11px; margin-left:8px; border-left:1px solid #333; padding-left:8px;">0 FPS</div>
+        </div>
+
+        <!-- INSPECTOR PANEL -->
+        <div class="inspector" id="inspector">
+            <div class="inspector-head">Telemetry Data</div>
+            <div class="inspector-body" id="data-log">
+                <div style="text-align:center; padding-top:40px; color:#555;">Waiting for input...</div>
+            </div>
+        </div>
+
+        <!-- FOOTER CREDITS -->
+        <div class="footer-credits">
+            © 2025 Wiqnnc_. All Rights Reserved. • Made with love by Win.
+        </div>
+
+        <!-- DOCK CONTROLS -->
+        <div class="dock-container">
+            
+            <!-- Standard Controls -->
+            <div id="live-controls" style="display:flex; gap:16px;">
+                <button class="dock-btn" id="btn-toggle-cam" title="Toggle Overlay">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                </button>
+                
+                <button class="dock-btn" id="btn-inspector" title="Show Data">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
+                </button>
+
+                <button class="dock-btn" id="btn-record" title="Record Motion">
+                    <div style="width:14px; height:14px; border-radius:50%; background:currentColor;" id="rec-icon"></div>
+                </button>
+
+                <button class="dock-btn" id="btn-import" title="Import Replay">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                </button>
+            </div>
+
+            <!-- Replay Controls -->
+            <div id="replay-controls" class="playback-controls">
+                <span style="font-size:12px; font-weight:600; color:var(--text-sub);">REPLAY MODE</span>
+                <button class="dock-btn" id="btn-stop-replay" title="Exit Replay">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                </button>
+            </div>
+
+        </div>
+    </div>
+
+    <!-- HIDDEN FILE INPUT -->
+    <input type="file" id="file-input" accept=".json">
+
+    <script>
+        // --- SYSTEM CORE ---
+        const video = document.getElementsByClassName('input_video')[0];
+        const canvas = document.getElementsByClassName('output_canvas')[0];
+        const ctx = canvas.getContext('2d');
+        const inspectorPanel = document.getElementById('inspector');
+        const dataLog = document.getElementById('data-log');
+        const fpsEl = document.getElementById('fps');
+        const statusText = document.getElementById('statusText');
+        const statusDot = document.getElementById('statusDot');
+        const viewport = document.getElementById('viewport');
+
+        // --- STATE MANAGEMENT ---
+        const STATE = {
+            mode: 'live', // 'live' or 'replay'
+            isRecording: false,
+            showOverlay: true,
+            showInspector: false,
+            recordingData: [],
+            replayData: [],
+            replayIndex: 0,
+            replayRaf: null
+        };
+
+        // --- FPS COUNTER ---
+        let lastTime = 0;
+        let frameCount = 0;
+        const updateFps = () => {
+            frameCount++;
+            const now = performance.now();
+            if (now - lastTime >= 1000) {
+                fpsEl.innerText = frameCount + " FPS";
+                frameCount = 0;
+                lastTime = now;
+            }
+            requestAnimationFrame(updateFps);
+        };
+        updateFps();
+
+        // --- MEDIAPIPE INIT ---
+        const hands = new Hands({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+        hands.setOptions({
+            maxNumHands: 2,
+            modelComplexity: 1,
+            minDetectionConfidence: 0.6,
+            minTrackingConfidence: 0.6
+        });
+        hands.onResults(onResults);
+
+        const camera = new Camera(video, {
+            onFrame: async () => {
+                if(STATE.mode === 'live') await hands.send({image: video});
+            },
+            width: 1280, height: 720
+        });
+        camera.start();
+
+        // --- MAIN RENDER LOOP (LIVE) ---
+        function onResults(results) {
+            if (STATE.mode !== 'live') return;
+
+            // Canvas Prep
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            ctx.save();
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // Draw Video Feed?
+            if (STATE.showOverlay) {
+                ctx.drawImage(results.image, 0, 0, canvas.width, canvas.height);
+            } else {
+                ctx.fillStyle = "#000";
+                ctx.fillRect(0,0, canvas.width, canvas.height);
+            }
+
+            // Data Frame Construction
+            const currentFrame = {
+                timestamp: Date.now(),
+                hands: []
+            };
+
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                statusText.innerText = "Tracking Active";
+                statusDot.style.background = "#32D74B"; // Green
+
+                let html = "";
+                
+                results.multiHandLandmarks.forEach((landmarks, index) => {
+                    const handedness = results.multiHandedness[index];
+                    const label = handedness.label === 'Right' ? 'Left' : 'Right';
+                    
+                    // Render Visuals
+                    drawPremiumHand(ctx, landmarks);
+
+                    // Calc Pinch
+                    const pinch = calculateDistance(landmarks[4], landmarks[8]);
+                    const isPinch = pinch < 0.05;
+
+                    // Update UI Data
+                    if (STATE.showInspector) {
+                        html += `
+                        <div style="margin-bottom:15px; border-bottom:1px solid rgba(255,255,255,0.1); padding-bottom:10px;">
+                            <div style="color:#0A84FF; font-weight:700; display:flex; justify-content:space-between;">
+                                ${label} Hand <span>${(handedness.score*100).toFixed(0)}%</span>
+                            </div>
+                            <div style="display:flex; justify-content:space-between; color:#ccc; margin-top:5px;">
+                                <span>Pinch State:</span>
+                                <span style="color:${isPinch ? '#32D74B' : '#fff'}">${isPinch ? 'ACTIVE' : 'IDLE'}</span>
+                            </div>
+                            <div style="font-size:10px; color:#666; margin-top:4px;">
+                                Wrist Z-Depth: ${landmarks[0].z.toFixed(4)}
+                            </div>
+                        </div>`;
+                    }
+
+                    // Record Data
+                    if (STATE.isRecording) {
+                        currentFrame.hands.push({
+                            label: label,
+                            landmarks: landmarks // Save raw geometry
+                        });
+                    }
+                });
+
+                if (STATE.showInspector) dataLog.innerHTML = html;
+
+            } else {
+                statusText.innerText = STATE.isRecording ? "Recording..." : "Awaiting Hands";
+                if(!STATE.isRecording) statusDot.style.background = "#555";
+                if(STATE.showInspector) dataLog.innerHTML = "<div style='text-align:center; padding-top:20px; color:#444'>No signal</div>";
+            }
+
+            if (STATE.isRecording) {
+                STATE.recordingData.push(currentFrame);
+            }
+            
+            ctx.restore();
+        }
+
+        // --- RENDER LOOP (REPLAY) ---
+        function playReplayLoop() {
+            if (STATE.mode !== 'replay') return;
+            
+            // Loop data
+            if (STATE.replayIndex >= STATE.replayData.length) {
+                STATE.replayIndex = 0; // Loop forever
+            }
+
+            const frame = STATE.replayData[STATE.replayIndex];
+            
+            // Setup Canvas (Black Grid BG)
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            ctx.clearRect(0,0, canvas.width, canvas.height);
+            
+            // Draw Hand
+            if (frame && frame.hands) {
+                frame.hands.forEach(handData => {
+                    drawPremiumHand(ctx, handData.landmarks, true); // True = Replay Mode Style
+                });
+                
+                // Update Inspector
+                if(STATE.showInspector) {
+                    dataLog.innerHTML = `<div style="color:#0A84FF">REPLAY FRAME: ${STATE.replayIndex} / ${STATE.replayData.length}</div>`;
+                }
+            }
+
+            STATE.replayIndex++;
+            STATE.replayRaf = requestAnimationFrame(playReplayLoop);
+        }
+
+        // --- DRAWING ENGINE (Apple Style) ---
+        function drawPremiumHand(ctx, landmarks, isReplay = false) {
+            const connections = HAND_CONNECTIONS;
+            
+            // Styles
+            const boneColor = isReplay ? 'rgba(10, 132, 255, 0.5)' : 'rgba(255, 255, 255, 0.4)';
+            const jointColor = isReplay ? '#0A84FF' : '#FFFFFF';
+            const tipColor = isReplay ? '#32D74B' : '#0A84FF';
+
+            // Draw Bones
+            ctx.lineWidth = 3;
+            ctx.lineCap = 'round';
+            ctx.strokeStyle = boneColor;
+            
+            for (const conn of connections) {
+                const p1 = landmarks[conn[0]];
+                const p2 = landmarks[conn[1]];
+                ctx.beginPath();
+                ctx.moveTo(p1.x * canvas.width, p1.y * canvas.height);
+                ctx.lineTo(p2.x * canvas.width, p2.y * canvas.height);
+                ctx.stroke();
+            }
+
+            // Draw Joints
+            landmarks.forEach((l, i) => {
+                const x = l.x * canvas.width;
+                const y = l.y * canvas.height;
+                const z = l.z; // Depth
+
+                ctx.beginPath();
+                // Dynamic sizing based on Z depth
+                const radius = Math.max(2, 5 + (z * -10)); 
+                
+                const isTip = [4,8,12,16,20].includes(i);
+                
+                ctx.arc(x, y, radius, 0, 2 * Math.PI);
+                ctx.fillStyle = isTip ? tipColor : jointColor;
+                
+                // Glow Effect
+                if (isTip) {
+                    ctx.shadowColor = tipColor;
+                    ctx.shadowBlur = 15;
+                } else {
+                    ctx.shadowBlur = 0;
+                }
+                
+                ctx.fill();
+                ctx.shadowBlur = 0;
+            });
+        }
+
+        // --- UI INTERACTION HANDLERS ---
+
+        // 1. Toggle Inspector
+        document.getElementById('btn-inspector').onclick = (e) => {
+            STATE.showInspector = !STATE.showInspector;
+            inspectorPanel.classList.toggle('active', STATE.showInspector);
+            e.currentTarget.classList.toggle('active', STATE.showInspector);
+        };
+
+        // 2. Toggle Camera Overlay (Privacy Mode)
+        document.getElementById('btn-toggle-cam').onclick = (e) => {
+            STATE.showOverlay = !STATE.showOverlay;
+            e.currentTarget.classList.toggle('active', !STATE.showOverlay);
+        };
+
+        // 3. Recording Logic
+        const btnRecord = document.getElementById('btn-record');
+        const recIcon = document.getElementById('rec-icon');
+        
+        btnRecord.onclick = () => {
+            if (!STATE.isRecording) {
+                // START RECORDING
+                STATE.isRecording = true;
+                STATE.recordingData = [];
+                btnRecord.classList.add('recording-active');
+                recIcon.style.borderRadius = '2px'; // Square
+                recIcon.style.backgroundColor = 'white';
+                statusDot.classList.add('rec');
+                statusText.innerText = "Recording Motion...";
+            } else {
+                // STOP & EXPORT
+                STATE.isRecording = false;
+                btnRecord.classList.remove('recording-active');
+                recIcon.style.borderRadius = '50%'; // Circle
+                recIcon.style.backgroundColor = 'currentColor';
+                statusDot.classList.remove('rec');
+                statusText.innerText = "Saving Data...";
+                downloadData();
+            }
+        };
+
+        function downloadData() {
+            if (STATE.recordingData.length === 0) return;
+            const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(STATE.recordingData));
+            const node = document.createElement('a');
+            node.setAttribute("href", dataStr);
+            node.setAttribute("download", `VisionTrack_MoCap_${Date.now()}.json`);
+            document.body.appendChild(node);
+            node.click();
+            node.remove();
+            statusText.innerText = "Export Successful";
+        }
+
+        // 4. Import & Replay Logic
+        const btnImport = document.getElementById('btn-import');
+        const fileInput = document.getElementById('file-input');
+        const liveControls = document.getElementById('live-controls');
+        const replayControls = document.getElementById('replay-controls');
+
+        btnImport.onclick = () => fileInput.click();
+
+        fileInput.onchange = (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = (event) => {
+                try {
+                    const json = JSON.parse(event.target.result);
+                    startReplay(json);
+                } catch (err) {
+                    alert("Invalid JSON File");
+                }
+            };
+            reader.readAsText(file);
+        };
+
+        function startReplay(data) {
+            STATE.mode = 'replay';
+            STATE.replayData = data;
+            STATE.replayIndex = 0;
+            
+            // Switch UI
+            liveControls.classList.add('hidden');
+            replayControls.classList.add('visible');
+            viewport.classList.add('grid-bg'); // Add Grid
+            statusText.innerText = "Motion Replay";
+            statusDot.className = "status-indicator replay";
+            
+            // Start Loop
+            playReplayLoop();
+        }
+
+        document.getElementById('btn-stop-replay').onclick = () => {
+            STATE.mode = 'live';
+            cancelAnimationFrame(STATE.replayRaf);
+            
+            // Reset UI
+            liveControls.classList.remove('hidden');
+            replayControls.classList.remove('visible');
+            viewport.classList.remove('grid-bg');
+            statusText.innerText = "Vision System Ready";
+            statusDot.className = "status-indicator";
+            fileInput.value = ''; // Reset input
+            
+            // Clear canvas once to remove replay artifacts
+            ctx.clearRect(0,0, canvas.width, canvas.height);
+        };
+
+        // Util
+        function calculateDistance(p1, p2) {
+            return Math.hypot(p1.x - p2.x, p1.y - p2.y);
+        }
+
+    </script>
+</body>
+</html>
