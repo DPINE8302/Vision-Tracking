@@ -170,7 +170,7 @@
             font-size: 10px; color: rgba(255,255,255,0.2); pointer-events: none;
         }
 
-        html { overflow: clip; }
+        html, #ui-layer { overflow: clip; }
         #liveCamera { border-radius: 24px; }
         #statusText { overflow-wrap: anywhere; }
         @media (max-width: 540px) {
@@ -208,9 +208,9 @@
         </div>
 
         <div class="toggles-left">
-            <div class="chip active" id="tog-face"><div class="chip-led"></div> LIDAR FACE</div>
-            <div class="chip active" id="tog-hands"><div class="chip-led"></div> HAND SKELETON</div>
-            <div class="chip active" id="tog-body"><div class="chip-led"></div> BODY POSTURE</div>
+            <button type="button" class="chip active" id="tog-face" aria-pressed="true"><span class="chip-led" aria-hidden="true"></span>LIDAR FACE</button>
+            <button type="button" class="chip active" id="tog-hands" aria-pressed="true"><span class="chip-led" aria-hidden="true"></span>HAND SKELETON</button>
+            <button type="button" class="chip active" id="tog-body" aria-pressed="true"><span class="chip-led" aria-hidden="true"></span>BODY POSTURE</button>
             <div style="height:5px;"></div>
             <div class="chip" id="tog-lite" style="color:#FF9F0A; border-color:rgba(255,159,10,0.3)"><div class="chip-led" style="border-color:#FF9F0A; box-shadow:none;"></div> LITE MODE</div>
         </div>
@@ -543,7 +543,7 @@
         // --- INTERACTION ---
         const bindTog = (id, k) => {
             const el = document.getElementById(id);
-            el.onclick = () => { STATE[k] = !STATE[k]; el.classList.toggle('active', STATE[k]); if(k==='liteMode') updateModel(); }
+            el.onclick = () => { STATE[k] = !STATE[k]; el.classList.toggle('active', STATE[k]); el.setAttribute('aria-pressed', String(STATE[k])); if(k==='liteMode') updateModel(); }
         };
         bindTog('tog-face', 'face'); bindTog('tog-hands', 'hands');
         bindTog('tog-body', 'body'); bindTog('tog-lite', 'liteMode');
