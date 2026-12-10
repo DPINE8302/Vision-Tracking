@@ -7,10 +7,8 @@
     <title>VisionTrack Spatial</title>
     
     <!-- AI ENGINE -->
-    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/holistic/holistic.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils@0.3.1675466124/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/holistic@0.5.1675471629/holistic.js" crossorigin="anonymous"></script>
 
     <style>
         /* --- VISIONOS DESIGN SYSTEM --- */
@@ -171,6 +169,24 @@
             position: absolute; bottom: 8px; width: 100%; text-align: center;
             font-size: 10px; color: rgba(255,255,255,0.2); pointer-events: none;
         }
+
+        #liveCamera { border-radius: 24px; }
+        #statusText { overflow-wrap: anywhere; }
+        @media (max-width: 540px) {
+            .dock { max-width: calc(100vw - 16px); gap: 6px; padding: 8px; flex-wrap: wrap; justify-content: center; }
+            .dock .btn { width: 44px; height: 44px; flex-shrink: 0; }
+        }
+
+        .vision-welcome { position:fixed; inset:0; display:grid; place-items:center; z-index:4; pointer-events:none; padding:24px; text-align:center; }
+        .vision-welcome[hidden] { display:none; }
+        .vision-welcome > div { max-width:470px; padding:32px; }
+        .vision-welcome .eyebrow { color:#8ac8fd; font-size:.75rem; font-weight:700; letter-spacing:.14em; }
+        .vision-welcome h1 { font-size:clamp(2.3rem, 8vw, 4.5rem); font-weight:700; letter-spacing:-.055em; margin:.15em 0; }
+        .vision-welcome p { color:#c1c7d0; font-size:1rem; line-height:1.55; max-width:32ch; margin:0 auto; }
+        #liveCamera { color:#081018; background:#9cd0ff; font-weight:700; font-size:.875rem; }
+        #liveCamera[aria-pressed="true"] { color:white; background:#35383f; }
+        .btn:focus-visible,.chip:focus-visible { outline:2px solid #9cd0ff; outline-offset:3px; }
+        @media (prefers-reduced-motion:reduce) { *,*::after,*::before { animation-duration:.01ms !important; transition-duration:.01ms !important; } }
     </style>
 </head>
 <body>
@@ -186,7 +202,7 @@
         
         <div class="status-capsule">
             <div id="statusDot" class="status-dot"></div>
-            <span id="statusText">System Initializing</span>
+            <span id="statusText" role="status" aria-live="polite">System Initializing</span>
             <span id="fps" class="fps-badge">0 FPS</span>
         </div>
 
@@ -208,8 +224,12 @@
             </div>
         </div>
 
+        <section class="vision-welcome" id="visionWelcome">
+            <div><div class="eyebrow">VISION TRACK</div><h1>Spatial tracking</h1><p>Track hands, face and body, or open a saved landmark replay. Camera footage stays in this tab.</p></div>
+        </section>
         <div class="dock-wrap">
             <div class="dock">
+                <button class="btn" id="liveCamera" type="button" style="width:auto;min-width:76px;white-space:nowrap;padding:0 10px">Start camera</button>
                 <!-- Passthrough Toggle -->
                 <button class="btn" id="btnCam" title="Toggle Passthrough">
                     <svg viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
@@ -237,6 +257,7 @@
         <div class="credits">Designed for VisionOS • 2025 Wiqnnc_</div>
     </div>
 
+    <script src="./vision-session.js"></script>
     <script>
         // --- CONSTANTS ---
         const LANDMARK_HAND = ["WRIST", "THUMB_CMC", "THUMB_MCP", "THUMB_IP", "THUMB_TIP", "INDEX_MCP", "INDEX_PIP", "INDEX_DIP", "INDEX_TIP", "MIDDLE_MCP", "MIDDLE_PIP", "MIDDLE_DIP", "MIDDLE_TIP", "RING_MCP", "RING_PIP", "RING_DIP", "RING_TIP", "PINKY_MCP", "PINKY_PIP", "PINKY_DIP", "PINKY_TIP"];
@@ -436,10 +457,10 @@
         }
 
         // --- MEDIAPIPE CONFIG ---
-        const holistic = new Holistic({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/holistic/${file}`});
+        let holistic;
         
         function updateModel() {
-            holistic.setOptions({
+            holistic?.setOptions({
                 modelComplexity: STATE.liteMode ? 0 : 1,
                 smoothLandmarks: true,
                 enableSegmentation: false,
@@ -448,9 +469,8 @@
                 minTrackingConfidence: 0.5
             });
         }
-        updateModel();
-
-        holistic.onResults((results) => {
+        function onLiveResult(results) {
+            if (!liveCamera.active()) return;
             if(STATE.mode === 'live') {
                 drawScene(results);
                 updateTelemetry(results);
@@ -467,18 +487,39 @@
                         lh: STATE.hands ? results.leftHandLandmarks : null,
                         rh: STATE.hands ? results.rightHandLandmarks : null
                     });
+                    if (STATE.frames.length >= VISION_MAX_FRAMES) document.getElementById('btnRec').click();
+                }
+            }
+        }
+
+        const liveCamera = setupVisionCamera({
+            button: document.getElementById('liveCamera'), video, status: UI.statusText, welcome: document.getElementById('visionWelcome'),
+            prepare() {
+                if (typeof Holistic !== 'function') throw new Error('Tracking library unavailable');
+                if (STATE.mode === 'replay') document.getElementById('btnImp').click();
+                if (!holistic) {
+                    holistic = new Holistic({locateFile: file => `https://cdn.jsdelivr.net/npm/@mediapipe/holistic@0.5.1675471629/${file}`});
+                    holistic.onResults(onLiveResult);
+                    updateModel();
+                }
+            },
+            send: () => holistic.send({image:video}),
+            onStop() {
+                ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+                UI.statusDot.className = 'status-dot';
+                if (STATE.isRecording) {
+                    STATE.isRecording = false;
+                    document.getElementById('btnRec').classList.remove('rec-active');
+                    UI.recIcon.style.borderRadius = '50%';
+                    UI.recIcon.style.transform = 'scale(1)';
                 }
             }
         });
 
-        const cam = new Camera(video, {
-            onFrame: async () => { if(STATE.mode === 'live') await holistic.send({image: video}); },
-            width: 1280, height: 720, facingMode: "user"
-        });
-        cam.start();
-
         // --- REPLAY ---
+        let replayReq;
         function startReplay() {
+            cancelAnimationFrame(replayReq);
             STATE.mode = 'replay';
             STATE.replayIdx = 0;
             UI.statusText.innerText = "Replay Mode";
@@ -492,33 +533,10 @@
             const frame = STATE.replayData[STATE.replayIdx];
             const fakeRes = { image: null, faceLandmarks: frame.face, poseLandmarks: frame.pose, leftHandLandmarks: frame.lh, rightHandLandmarks: frame.rh };
             
-            // Clear + Draw
-            ctx.clearRect(0,0, canvas.width, canvas.height);
-            // Replay needs explicit mirror too for consistency
-            ctx.save();
-            ctx.translate(canvas.width, 0);
-            ctx.scale(-1, 1);
-            
-            // Draw Black BG for replay
-            ctx.fillStyle = "#000";
-            ctx.fillRect(0,0, canvas.width, canvas.height);
-            
-            // Re-use logic (minus video)
-            // Just force a fake image null logic inside drawScene? 
-            // Better to call manual draw parts
-            if (STATE.face && fakeRes.faceLandmarks) {
-                // ... (Use same drawing logic as above)
-                // For brevity, we call drawScene with null image
-                drawScene(fakeRes);
-            } else {
-                 drawScene(fakeRes);
-            }
-            
-            ctx.restore();
-            
+            drawScene(fakeRes);
             updateTelemetry(fakeRes);
             STATE.replayIdx++;
-            requestAnimationFrame(loopReplay);
+            replayReq = requestAnimationFrame(loopReplay);
         }
 
         // --- INTERACTION ---
@@ -541,6 +559,7 @@
 
         document.getElementById('btnRec').onclick = function() {
             if(!STATE.isRecording) {
+                if (!liveCamera.active()) { UI.statusText.textContent = 'Start the camera before recording.'; return; }
                 STATE.isRecording = true; STATE.frames = [];
                 this.classList.add('rec-active'); UI.recIcon.style.borderRadius = "2px"; UI.recIcon.style.transform = "scale(0.8)";
             } else {
@@ -557,21 +576,29 @@
             const a = document.createElement('a');
             a.href = url; a.download = `VisionTrack_${Date.now()}.json`;
             document.body.appendChild(a); a.click(); document.body.removeChild(a);
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
         };
 
         const fIn = document.getElementById('fileImp');
         document.getElementById('btnImp').onclick = () => {
-            if(STATE.mode === 'replay') { STATE.mode = 'live'; document.getElementById('btnImp').classList.remove('active'); }
+            if(STATE.mode === 'replay') { document.getElementById('visionWelcome').hidden = false; STATE.mode = 'live'; cancelAnimationFrame(replayReq); document.getElementById('btnImp').classList.remove('active'); UI.statusText.textContent = 'Camera off. Start the camera or import a replay.'; }
             else fIn.click();
         };
         fIn.onchange = (e) => {
             const f = e.target.files[0];
+            e.target.value = '';
             if(!f) return;
+            if (f.size > VISION_MAX_REPLAY_BYTES) { UI.statusText.textContent = 'Replay is larger than 50 MB.'; return; }
             const r = new FileReader();
             r.onload = (ev) => {
-                STATE.replayData = JSON.parse(ev.target.result);
-                document.getElementById('btnImp').classList.add('active');
-                startReplay();
+                try {
+                    const frames = visionParseReplay(ev.target.result, 2);
+                    liveCamera.stop();
+                    STATE.replayData = frames;
+                    document.getElementById('visionWelcome').hidden = true;
+                    document.getElementById('btnImp').classList.add('active');
+                    startReplay();
+                } catch { UI.statusText.textContent = 'Invalid spatial-tracking replay.'; }
             };
             r.readAsText(f);
         };

@@ -8,10 +8,8 @@
     <title>VisionTrack Pro - Refined</title>
     
     <!-- AI Core -->
-    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils@0.3.1675466124/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js" crossorigin="anonymous"></script>
 
     <style>
         /* --- DESIGN SYSTEM --- */
@@ -190,6 +188,24 @@
                 linear-gradient(90deg, rgba(255, 255, 255, 0.05) 1px, transparent 1px);
             background-size: 50px 50px;
         }
+
+        #liveCamera { border-radius: 24px; }
+        #statusText { overflow-wrap: anywhere; }
+        @media (max-width: 540px) {
+            .dock { max-width: calc(100vw - 16px); gap: 6px; padding: 8px; flex-wrap: wrap; justify-content: center; }
+            .dock .btn { width: 44px; height: 44px; flex-shrink: 0; }
+        }
+
+        .vision-welcome { position:fixed; inset:0; display:grid; place-items:center; z-index:4; pointer-events:none; padding:24px; text-align:center; }
+        .vision-welcome[hidden] { display:none; }
+        .vision-welcome > div { max-width:470px; padding:32px; }
+        .vision-welcome .eyebrow { color:#8ac8fd; font-size:.75rem; font-weight:700; letter-spacing:.14em; }
+        .vision-welcome h1 { font-size:clamp(2.3rem, 8vw, 4.5rem); font-weight:700; letter-spacing:-.055em; margin:.15em 0; }
+        .vision-welcome p { color:#c1c7d0; font-size:1rem; line-height:1.55; max-width:32ch; margin:0 auto; }
+        #liveCamera { color:#081018; background:#9cd0ff; font-weight:700; font-size:.875rem; }
+        #liveCamera[aria-pressed="true"] { color:white; background:#35383f; }
+        .btn:focus-visible,.chip:focus-visible { outline:2px solid #9cd0ff; outline-offset:3px; }
+        @media (prefers-reduced-motion:reduce) { *,*::after,*::before { animation-duration:.01ms !important; transition-duration:.01ms !important; } }
     </style>
 </head>
 <body>
@@ -206,7 +222,7 @@
         <div class="top-bar">
             <div class="status-pill">
                 <div class="dot" id="statusDot"></div>
-                <span id="statusText">System Init...</span>
+                <span id="statusText" role="status" aria-live="polite">System Init...</span>
             </div>
             <div class="status-pill" style="font-family:monospace;">
                 <span id="fpsCounter">0</span> FPS
@@ -225,8 +241,12 @@
         </div>
 
         <!-- PERFECT CONTROLS -->
+        <section class="vision-welcome" id="visionWelcome">
+            <div><div class="eyebrow">VISION TRACK</div><h1>Hand tracking</h1><p>Track hand movement live or import a saved landmark replay. Camera footage stays in this tab.</p></div>
+        </section>
         <div class="controls-area">
             <div class="dock">
+                <button class="btn" id="liveCamera" type="button" style="width:auto;min-width:76px;white-space:nowrap;padding:0 10px">Start camera</button>
                 <!-- Camera Toggle -->
                 <button class="btn" id="btnCam" title="Toggle Vision Overlay">
                     <svg viewBox="0 0 24 24">
@@ -266,6 +286,7 @@
     <!-- Hidden Input -->
     <input type="file" id="fileImport" accept=".json" style="display:none;">
 
+    <script src="./vision-session.js"></script>
     <script>
         /* --- CONFIGURATION --- */
         const video = document.querySelector('.input_video');
@@ -403,7 +424,10 @@
                 if(!STATE.isRecording) UI.statusDot.className = "dot";
             }
 
-            if (STATE.isRecording) STATE.frames.push(framePayload);
+            if (STATE.isRecording) {
+                STATE.frames.push(framePayload);
+                if (STATE.frames.length >= VISION_MAX_FRAMES) document.getElementById('btnRecord').click();
+            }
         }
 
         /* --- REPLAY LOGIC --- */
@@ -481,21 +505,25 @@
         }
 
         /* --- INITIALIZATION --- */
-        const hands = new Hands({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
-        hands.setOptions({
-            maxNumHands: 2,
-            modelComplexity: 1,
-            minDetectionConfidence: 0.5,
-            minTrackingConfidence: 0.5
+        let hands;
+        const liveCamera = setupVisionCamera({
+            button: document.getElementById('liveCamera'), video, status: UI.statusText, welcome: document.getElementById('visionWelcome'),
+            prepare() {
+                if (typeof Hands !== 'function') throw new Error('Tracking library unavailable');
+                if (STATE.mode === 'replay') document.getElementById('btnImport').click();
+                if (!hands) {
+                    hands = new Hands({locateFile: file => `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/${file}`});
+                    hands.setOptions({maxNumHands:2, modelComplexity:1, minDetectionConfidence:0.5, minTrackingConfidence:0.5});
+                    hands.onResults(r => { if(liveCamera.active() && STATE.mode === 'live') onResults(r); });
+                }
+            },
+            send: () => hands.send({image:video}),
+            onStop() {
+                ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+                UI.statusDot.className = 'dot';
+                if (STATE.isRecording) document.getElementById('btnRecord').click();
+            }
         });
-        hands.onResults(onResults);
-
-        const camera = new Camera(video, {
-            onFrame: async () => { if(STATE.mode === 'live') await hands.send({image: video}); },
-            width: 1280, height: 720,
-            facingMode: 'user'
-        });
-        camera.start();
 
         /* --- HANDLERS --- */
         function toggleInspector(forceClose = false) {
@@ -516,6 +544,7 @@
         const btnRec = document.getElementById('btnRecord');
         btnRec.onclick = function() {
             if(!STATE.isRecording) {
+                if (!liveCamera.active()) { UI.statusText.textContent = 'Start the camera before recording.'; return; }
                 STATE.isRecording = true;
                 STATE.frames = [];
                 this.classList.add('rec-active');
@@ -531,19 +560,20 @@
                 document.body.appendChild(a);
                 a.click();
                 document.body.removeChild(a);
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
             }
         };
 
         const btnImp = document.getElementById('btnImport');
         const fileIn = document.getElementById('fileImport');
         btnImp.onclick = () => {
-            if(STATE.mode === 'replay') {
+            if(STATE.mode === 'replay') { document.getElementById('visionWelcome').hidden = false;
                 STATE.mode = 'live';
                 cancelAnimationFrame(replayReq);
                 btnImp.classList.remove('active');
                 document.getElementById('viewport-layer').classList.remove('grid-mode');
                 UI.statusDot.className = "dot";
-                UI.statusText.innerText = "Ready";
+                UI.statusText.innerText = "Camera off. Start the camera or import a replay.";
             } else {
                 fileIn.click();
             }
@@ -551,19 +581,25 @@
 
         fileIn.onchange = (e) => {
             const file = e.target.files[0];
+            e.target.value = '';
             if(!file) return;
+            if (file.size > VISION_MAX_REPLAY_BYTES) { UI.statusText.textContent = 'Replay is larger than 50 MB.'; return; }
             const r = new FileReader();
             r.onload = (evt) => {
                 try {
-                    STATE.replayData = JSON.parse(evt.target.result);
+                    const frames = visionParseReplay(evt.target.result, 1);
+                    liveCamera.stop();
+                    cancelAnimationFrame(replayReq);
+                    STATE.replayData = frames;
+                    document.getElementById('visionWelcome').hidden = true;
                     STATE.mode = 'replay';
-                    STATE.replayIdx = 0;
+                    replayIdx = 0;
                     btnImp.classList.add('active');
                     document.getElementById('viewport-layer').classList.add('grid-mode');
                     UI.statusDot.className = "dot replay";
                     UI.statusText.innerText = "Replay Mode";
                     playReplay();
-                } catch(err) { alert("Invalid File"); }
+                } catch { UI.statusText.textContent = "Invalid hand-tracking replay."; }
             };
             r.readAsText(file);
         };
